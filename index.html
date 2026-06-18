@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>自动化测试工具平台</title>
+    <link rel="stylesheet" href="./styles.css">
+  </head>
+  <body>
+    <div class="app-shell">
+      <aside class="sidebar" aria-label="平台导航">
+        <div class="brand">
+          <div class="brand-mark" aria-hidden="true">AT</div>
+          <div>
+            <h1>自动化测试平台</h1>
+            <p>MVP Console</p>
+          </div>
+        </div>
+
+        <nav id="mainMenu" class="main-menu" aria-label="一级菜单"></nav>
+
+        <div class="search-wrap">
+          <span class="search-icon" aria-hidden="true">⌕</span>
+          <input id="suiteSearch" type="search" placeholder="搜索当前模块">
+        </div>
+
+        <div class="side-section">
+          <div class="side-title" id="sideTitle">快捷列表</div>
+          <nav id="suiteList" class="suite-list" aria-label="快捷列表"></nav>
+        </div>
+      </aside>
+
+      <main class="main">
+        <header class="topbar">
+          <div class="title-block">
+            <div class="eyebrow" id="projectName">工作台</div>
+            <h2 id="suiteTitle">质量概览</h2>
+          </div>
+          <div class="top-actions">
+            <div class="env-switch" role="group" aria-label="运行环境">
+              <button type="button" class="seg active" data-env="dev">Dev</button>
+              <button type="button" class="seg" data-env="test">Test</button>
+              <button type="button" class="seg" data-env="prod">Prod</button>
+            </div>
+            <button id="resetBtn" class="icon-text ghost" type="button">
+              <span class="icon" aria-hidden="true">↺</span>
+              重置
+            </button>
+            <button id="runBtn" class="icon-text primary" type="button">
+              <span class="icon" aria-hidden="true">▶</span>
+              运行套件
+            </button>
+          </div>
+        </header>
+
+        <section id="metricBand" class="metric-band" aria-label="执行概览">
+          <article class="metric">
+            <span id="metricLabelOne">通过率</span>
+            <strong id="passRate">0%</strong>
+          </article>
+          <article class="metric">
+            <span id="metricLabelTwo">用例数</span>
+            <strong id="caseCount">0</strong>
+          </article>
+          <article class="metric">
+            <span id="metricLabelThree">平均耗时</span>
+            <strong id="avgTime">0ms</strong>
+          </article>
+          <article class="metric">
+            <span id="metricLabelFour">阻塞缺陷</span>
+            <strong id="bugCount">0</strong>
+          </article>
+        </section>
+
+        <section id="contentArea" class="content-area" aria-label="当前模块内容"></section>
+      </main>
+    </div>
+
+    <div id="toast" class="toast" role="status" aria-live="polite"></div>
+    <div id="modalRoot"></div>
+    <script src="./app.js"></script>
+  </body>
+</html>

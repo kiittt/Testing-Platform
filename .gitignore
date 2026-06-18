@@ -1,0 +1,33 @@
+# macOS
+.DS_Store
+
+# Environment
+.env
+.env.*
+!.env.example
+.local/
+.playwright-cli/
+
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+.venv/
+venv/
+
+# Node
+node_modules/
+dist/
+coverage/
+*.tsbuildinfo
+
+# Logs
+*.log
+
+# IDE
+.idea/
+.vscode/
