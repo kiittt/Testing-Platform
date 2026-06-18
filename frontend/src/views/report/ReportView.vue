@@ -12,6 +12,9 @@
           <el-button :icon="Refresh" :loading="reportLoading" @click="refreshReports">
             刷新
           </el-button>
+          <el-button :icon="Download" :disabled="runs.length === 0" @click="exportReportsCsv">
+            导出 CSV
+          </el-button>
         </div>
       </template>
 
@@ -183,8 +186,11 @@
               {{ formatDateTime(row.created_at) }}
             </template>
           </el-table-column>
-          <el-table-column label="操作" width="150" fixed="right">
+          <el-table-column label="操作" width="220" fixed="right">
             <template #default="{ row }">
+              <el-button link type="primary" :icon="Document" @click="openReportDetail(row)">
+                报告
+              </el-button>
               <el-button link type="primary" :icon="VideoPlay" @click="openExecution(row)">
                 查看执行
               </el-button>
@@ -242,27 +248,189 @@
         </el-table>
       </el-card>
     </section>
+
+    <el-drawer
+      v-model="reportDrawerVisible"
+      :title="selectedReport ? `${selectedReport.run_no} 报告详情` : '报告详情'"
+      size="760px"
+    >
+      <div v-if="selectedReport" class="report-detail">
+        <section class="report-detail-summary">
+          <div>
+            <span>状态</span>
+            <el-tag :type="getRunStatusType(selectedReport.status)">
+              {{ getRunStatusLabel(selectedReport.status) }}
+            </el-tag>
+          </div>
+          <div>
+            <span>通过率</span>
+            <strong>{{ getRunPassRate(selectedReport) }}%</strong>
+          </div>
+          <div>
+            <span>通过用例</span>
+            <strong>{{ selectedReport.passed_count }} / {{ selectedReport.total_count }}</strong>
+          </div>
+          <div>
+            <span>耗时</span>
+            <strong>{{ formatDuration(selectedReport.duration_ms) }}</strong>
+          </div>
+        </section>
+
+        <el-tabs v-model="reportDetailTab">
+          <el-tab-pane label="用例结果" name="cases">
+            <el-table v-loading="reportDetailLoading" :data="selectedReport.cases" stripe>
+              <el-table-column
+                prop="case_name"
+                label="用例"
+                min-width="200"
+                show-overflow-tooltip
+              />
+              <el-table-column prop="status" label="状态" width="110">
+                <template #default="{ row }">
+                  <el-tag :type="getRunCaseStatusType(row.status)">
+                    {{ getRunCaseStatusLabel(row.status) }}
+                  </el-tag>
+                </template>
+              </el-table-column>
+              <el-table-column prop="duration_ms" label="耗时" width="110">
+                <template #default="{ row }">
+                  {{ formatDuration(row.duration_ms) }}
+                </template>
+              </el-table-column>
+              <el-table-column
+                prop="error_message"
+                label="错误信息"
+                min-width="180"
+                show-overflow-tooltip
+              >
+                <template #default="{ row }">
+                  {{ row.error_message || '-' }}
+                </template>
+              </el-table-column>
+              <el-table-column label="操作" width="90">
+                <template #default="{ row }">
+                  <el-button link type="primary" @click="openReportStepDrawer(row)">步骤</el-button>
+                </template>
+              </el-table-column>
+            </el-table>
+          </el-tab-pane>
+          <el-tab-pane label="执行日志" name="logs">
+            <div v-loading="reportDetailLoading" class="report-log-list">
+              <div v-if="selectedReportLogs.length === 0" class="log-empty">暂无日志</div>
+              <div
+                v-for="log in selectedReportLogs"
+                v-else
+                :key="log.id"
+                class="report-log-line"
+                :class="`report-log-line-${log.level}`"
+              >
+                <span>{{ formatDateTime(log.created_at) }}</span>
+                <el-tag size="small" :type="getRunLogLevelType(log.level)">
+                  {{ getRunLogLevelLabel(log.level) }}
+                </el-tag>
+                <strong>{{ log.message }}</strong>
+                <code v-if="hasLogContext(log)">{{ stringifyInlineJson(log.context) }}</code>
+              </div>
+            </div>
+          </el-tab-pane>
+        </el-tabs>
+      </div>
+    </el-drawer>
+
+    <el-drawer
+      v-model="reportStepDrawerVisible"
+      :title="selectedReportCase ? `${selectedReportCase.case_name} 步骤详情` : '步骤详情'"
+      size="720px"
+      append-to-body
+    >
+      <el-empty v-if="!selectedReportCase" description="请选择用例" />
+      <div v-else class="report-step-detail">
+        <el-table
+          v-loading="reportStepLoading"
+          :data="selectedReportSteps"
+          stripe
+          highlight-current-row
+          row-key="id"
+          :current-row-key="selectedReportStep?.id"
+          @current-change="handleReportStepSelect"
+        >
+          <el-table-column prop="step_name" label="步骤" min-width="180" show-overflow-tooltip />
+          <el-table-column prop="status" label="状态" width="100">
+            <template #default="{ row }">
+              <el-tag :type="getRunStepStatusType(row.status)">
+                {{ getRunStepStatusLabel(row.status) }}
+              </el-tag>
+            </template>
+          </el-table-column>
+          <el-table-column prop="duration_ms" label="耗时" width="100">
+            <template #default="{ row }">
+              {{ formatDuration(row.duration_ms) }}
+            </template>
+          </el-table-column>
+        </el-table>
+        <el-empty
+          v-if="!reportStepLoading && selectedReportSteps.length === 0"
+          description="暂无步骤快照"
+        />
+
+        <el-tabs v-model="reportStepDetailTab" class="step-detail-tabs">
+          <el-tab-pane label="请求快照" name="request">
+            <pre class="snapshot-panel">{{ selectedReportStepRequest }}</pre>
+          </el-tab-pane>
+          <el-tab-pane label="响应快照" name="response">
+            <pre class="snapshot-panel">{{ selectedReportStepResponse }}</pre>
+          </el-tab-pane>
+          <el-tab-pane label="错误信息" name="error">
+            <pre class="snapshot-panel">{{ selectedReportStepError }}</pre>
+          </el-tab-pane>
+        </el-tabs>
+      </div>
+    </el-drawer>
   </div>
 </template>
 
 <script setup lang="ts">
-import { Refresh, RefreshRight, Search, VideoPlay } from '@element-plus/icons-vue'
+import {
+  Document,
+  Download,
+  Refresh,
+  RefreshRight,
+  Search,
+  VideoPlay,
+} from '@element-plus/icons-vue'
 import type { TagProps } from 'element-plus'
 import { ElMessage } from 'element-plus'
 import { computed, onMounted, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
 
 import {
+  getTestRunApi,
   listEnvironmentsApi,
   listProjectsApi,
+  listTestRunLogsApi,
+  listTestRunStepsApi,
   listTestRunsApi,
   listTestSuitesApi,
   retryTestRunApi,
 } from '@/api/projects'
 import { useEnvironmentStore } from '@/stores/environment'
-import type { Environment, Project, RunStatus, TestRun, TestSuite } from '@/types/project'
+import type {
+  Environment,
+  Project,
+  RunCaseStatus,
+  RunLogLevel,
+  RunStatus,
+  RunStepStatus,
+  TestRun,
+  TestRunCase,
+  TestRunDetail,
+  TestRunLog,
+  TestRunStep,
+  TestSuite,
+} from '@/types/project'
 
 type TagType = TagProps['type']
+type StepDetailTab = 'request' | 'response' | 'error'
 
 const router = useRouter()
 const environmentStore = useEnvironmentStore()
@@ -283,6 +451,26 @@ const runStatusMeta: Record<RunStatus, { label: string; type: TagType }> = {
   canceled: { label: '已取消', type: 'info' },
 }
 
+const runCaseStatusMeta: Record<RunCaseStatus, { label: string; type: TagType }> = {
+  pending: { label: '等待', type: 'info' },
+  running: { label: '运行中', type: 'warning' },
+  passed: { label: '通过', type: 'success' },
+  failed: { label: '失败', type: 'danger' },
+  skipped: { label: '跳过', type: 'info' },
+}
+
+const runLogLevelMeta: Record<RunLogLevel, { label: string; type: TagType }> = {
+  info: { label: 'INFO', type: 'info' },
+  warning: { label: 'WARN', type: 'warning' },
+  error: { label: 'ERROR', type: 'danger' },
+}
+
+const runStepStatusMeta: Record<RunStepStatus, { label: string; type: TagType }> = {
+  passed: { label: '通过', type: 'success' },
+  failed: { label: '失败', type: 'danger' },
+  skipped: { label: '跳过', type: 'info' },
+}
+
 const projects = ref<Project[]>([])
 const suites = ref<TestSuite[]>([])
 const environments = ref<Environment[]>([])
@@ -290,7 +478,18 @@ const runs = ref<TestRun[]>([])
 const selectedProjectId = ref(environmentStore.currentProjectId)
 const projectLoading = ref(false)
 const reportLoading = ref(false)
+const reportDetailLoading = ref(false)
 const retryingRunId = ref('')
+const reportDrawerVisible = ref(false)
+const reportStepDrawerVisible = ref(false)
+const selectedReport = ref<TestRunDetail | null>(null)
+const selectedReportLogs = ref<TestRunLog[]>([])
+const selectedReportCase = ref<TestRunCase | null>(null)
+const selectedReportSteps = ref<TestRunStep[]>([])
+const selectedReportStep = ref<TestRunStep | null>(null)
+const reportDetailTab = ref<'cases' | 'logs'>('cases')
+const reportStepDetailTab = ref<StepDetailTab>('request')
+const reportStepLoading = ref(false)
 
 const reportQuery = reactive({
   keyword: '',
@@ -388,12 +587,50 @@ const trendItems = computed(() => {
   })
 })
 
+const selectedReportStepRequest = computed(() =>
+  selectedReportStep.value
+    ? stringifyJson(selectedReportStep.value.request_snapshot)
+    : '请选择步骤',
+)
+
+const selectedReportStepResponse = computed(() =>
+  selectedReportStep.value
+    ? stringifyJson(selectedReportStep.value.response_snapshot)
+    : '请选择步骤',
+)
+
+const selectedReportStepError = computed(() => selectedReportStep.value?.error_message || '-')
+
 function getRunStatusLabel(status: RunStatus) {
   return runStatusMeta[status].label
 }
 
 function getRunStatusType(status: RunStatus) {
   return runStatusMeta[status].type
+}
+
+function getRunCaseStatusLabel(status: RunCaseStatus) {
+  return runCaseStatusMeta[status].label
+}
+
+function getRunCaseStatusType(status: RunCaseStatus) {
+  return runCaseStatusMeta[status].type
+}
+
+function getRunLogLevelLabel(level: RunLogLevel) {
+  return runLogLevelMeta[level].label
+}
+
+function getRunLogLevelType(level: RunLogLevel) {
+  return runLogLevelMeta[level].type
+}
+
+function getRunStepStatusLabel(status: RunStepStatus) {
+  return runStepStatusMeta[status].label
+}
+
+function getRunStepStatusType(status: RunStepStatus) {
+  return runStepStatusMeta[status].type
 }
 
 function getSuiteName(suiteId: string) {
@@ -411,6 +648,18 @@ function getRunPassRate(run: TestRun) {
 
 function isRunRetryable(status: RunStatus) {
   return status === 'passed' || status === 'failed' || status === 'canceled'
+}
+
+function hasLogContext(log: TestRunLog) {
+  return Object.keys(log.context).length > 0
+}
+
+function stringifyInlineJson(value: unknown) {
+  return JSON.stringify(value)
+}
+
+function stringifyJson(value: unknown) {
+  return JSON.stringify(value, null, 2)
 }
 
 function formatDateTime(value: string) {
@@ -438,6 +687,14 @@ function formatDuration(value: number) {
   if (!value) return '-'
   if (value < 1000) return `${value} ms`
   return `${(value / 1000).toFixed(1)} s`
+}
+
+function escapeCsvCell(value: string | number) {
+  const text = String(value)
+  if (!/[",\n]/.test(text)) {
+    return text
+  }
+  return `"${text.replace(/"/g, '""')}"`
 }
 
 function getErrorMessage(error: unknown, fallback: string) {
@@ -543,6 +800,89 @@ async function retryRun(run: TestRun) {
   } finally {
     retryingRunId.value = ''
   }
+}
+
+async function openReportDetail(run: TestRun) {
+  if (!selectedProjectId.value) {
+    return
+  }
+
+  reportDrawerVisible.value = true
+  reportDetailLoading.value = true
+  reportDetailTab.value = 'cases'
+  selectedReportLogs.value = []
+  selectedReportCase.value = null
+  selectedReportSteps.value = []
+  selectedReportStep.value = null
+  try {
+    const [detailResponse, logsResponse] = await Promise.all([
+      getTestRunApi(selectedProjectId.value, run.id),
+      listTestRunLogsApi(selectedProjectId.value, run.id),
+    ])
+    selectedReport.value = detailResponse.data.data
+    selectedReportLogs.value = logsResponse.data.data
+  } catch (error) {
+    ElMessage.error(getErrorMessage(error, '加载报告详情失败'))
+  } finally {
+    reportDetailLoading.value = false
+  }
+}
+
+async function openReportStepDrawer(runCase: TestRunCase) {
+  if (!selectedProjectId.value || !selectedReport.value) {
+    return
+  }
+
+  selectedReportCase.value = runCase
+  selectedReportStep.value = null
+  selectedReportSteps.value = []
+  reportStepDetailTab.value = 'request'
+  reportStepDrawerVisible.value = true
+  reportStepLoading.value = true
+  try {
+    const response = await listTestRunStepsApi(
+      selectedProjectId.value,
+      selectedReport.value.id,
+      runCase.id,
+    )
+    selectedReportSteps.value = response.data.data
+    selectedReportStep.value = selectedReportSteps.value[0] ?? null
+  } catch (error) {
+    ElMessage.error(getErrorMessage(error, '加载步骤详情失败'))
+  } finally {
+    reportStepLoading.value = false
+  }
+}
+
+function handleReportStepSelect(step: TestRunStep | null) {
+  if (step) {
+    selectedReportStep.value = step
+  }
+}
+
+function exportReportsCsv() {
+  const headers = ['报告编号', '状态', '套件', '环境', '通过率', '失败', '跳过', '耗时', '创建时间']
+  const rows = runs.value.map((run) => [
+    run.run_no,
+    getRunStatusLabel(run.status),
+    getSuiteName(run.suite_id),
+    getEnvironmentName(run.environment_id),
+    `${getRunPassRate(run)}%`,
+    run.failed_count,
+    run.skipped_count,
+    formatDuration(run.duration_ms),
+    formatDateTime(run.created_at),
+  ])
+  const csv = [headers, ...rows]
+    .map((row) => row.map((cell) => escapeCsvCell(cell)).join(','))
+    .join('\n')
+  const blob = new Blob([`\uFEFF${csv}`], { type: 'text/csv;charset=utf-8;' })
+  const url = URL.createObjectURL(blob)
+  const link = document.createElement('a')
+  link.href = url
+  link.download = `test-reports-${formatDateKey(new Date())}.csv`
+  link.click()
+  URL.revokeObjectURL(url)
 }
 
 function openExecution(run: TestRun) {
