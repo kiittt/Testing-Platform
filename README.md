@@ -734,6 +734,159 @@ docker compose up -d postgres redis
 - `npm run build` 通过；仍存在 Monaco/Rollup 大 chunk 提示，不阻塞当前任务
 - Day 19 暂不实现高级 JSONPath 语法、复杂断言表达式、重试策略和 UI 自动化执行；这些可在后续执行中心稳定性阶段扩展
 
+## Day 20 验证结果
+
+- 前端执行中心页面接入真实执行任务接口：
+  - `GET /api/v1/projects/{project_id}/runs`
+  - `POST /api/v1/projects/{project_id}/runs`
+  - `GET /api/v1/projects/{project_id}/runs/{run_id}`
+  - `GET /api/v1/projects/{project_id}/runs/{run_id}/cases`
+  - `GET /api/v1/projects/{project_id}/runs/{run_id}/logs`
+  - `GET /api/v1/projects/{project_id}/runs/{run_id}/cases/{run_case_id}/steps`
+- 新增前端类型和接口：
+  - `RunTriggerType`
+  - `RunStatus`
+  - `RunCaseStatus`
+  - `RunStepStatus`
+  - `RunLogLevel`
+  - `TestRun`
+  - `TestRunCase`
+  - `TestRunDetail`
+  - `TestRunCreatePayload`
+  - `TestRunListParams`
+  - `TestRunLog`
+  - `TestRunStep`
+  - 执行任务列表、创建、详情、用例结果、日志和步骤查询 API 方法
+- 重写 `src/views/execution/ExecutionView.vue`
+- 完成功能：
+  - 项目选择
+  - 测试套件选择
+  - 运行环境选择
+  - 手动触发套件执行
+  - 执行任务列表、状态筛选和关键字搜索
+  - 执行统计卡片
+  - 用例结果列表和失败原因展示
+  - 执行日志展示与增量轮询
+  - 步骤详情抽屉
+  - 请求快照、响应快照和错误信息查看
+- `npm run lint` 通过
+- `npm run build` 通过；仍存在 Monaco/Rollup 大 chunk 提示，不阻塞当前任务
+- `ruff check .` 通过
+- `pytest` 通过，当前 59 个测试
+- Day 20 完成执行中心前端闭环；后续可继续扩展取消执行、重试、批量运行、报告跳转和更细粒度断言展示
+
+## Day 21 验证结果
+
+- 后端执行日志增量查询增强：
+  - `GET /api/v1/projects/{project_id}/runs/{run_id}/logs`
+  - 保留 `after_id` 增量参数
+  - 新增 `after_created_at` 增量参数
+  - 同时间戳内连续写入日志时，前端可结合时间游标和日志 ID 去重，避免漏拉
+  - 日志查询继续支持 `level` 和 `limit`
+- 前端执行日志体验增强：
+  - 日志区从纯文本改为结构化日志流
+  - 日志按 `INFO / WARN / ERROR` 等级展示标签和左侧色条
+  - 日志 context 以内联 JSON 展示
+  - 初次加载和增量轮询追加日志后自动滚动到底部
+  - 移动端日志行自动切换为单列布局
+- 执行中心轮询逻辑调整：
+  - 运行中任务继续轮询任务详情和日志增量接口
+  - 新日志按 ID 去重后追加
+  - 终态任务自动刷新列表并停止轮询
+- 新增后端测试：
+  - `after_created_at` 增量查询可保留同时间戳内的新日志
+- `npm run lint` 通过
+- `npm run build` 通过；仍存在 Monaco/Rollup 大 chunk 提示，不阻塞当前任务
+- `ruff check .` 通过
+- `pytest` 通过，当前 60 个测试
+- Playwright 验证执行中心可从前端触发套件执行，执行期间持续刷新日志，完成后展示通过状态和分级日志
+
+## Day 22 验证结果
+
+- 后端执行稳定性增强：
+  - 创建执行任务前检查同项目、同套件、同环境是否已有 `pending / running` 任务
+  - 重复创建活跃执行任务时返回 `409` 和业务码 `40011`
+  - Celery 投递前增加 Redis `SET NX EX` 短锁，避免同一个 run 被重复投递
+  - Redis 锁不可用时不阻断任务创建，仍保留数据库状态兜底
+- 后端新增取消执行接口：
+  - `PATCH /api/v1/projects/{project_id}/runs/{run_id}/cancel`
+  - `pending / running` 任务可取消为 `canceled`
+  - 未完成用例会标记为 `skipped`
+  - 取消时写入 `test run canceled` warning 日志
+  - 已通过或已失败任务不允许取消
+- Worker 稳定性增强：
+  - 执行前和每个用例执行前检查任务是否已取消
+  - 已取消任务不会被后续执行流程覆盖为 passed/failed
+  - 执行异常仍落库为 failed 并写入错误日志
+- 前端执行中心增强：
+  - 执行控制区新增“取消执行”按钮
+  - 执行任务表新增行内取消入口
+  - 仅 `pending / running` 任务允许取消
+  - 取消后刷新任务详情、用例结果和日志
+- 新增后端测试：
+  - 重复创建活跃执行任务会被拒绝
+  - 取消 pending 任务后用例标记为 skipped，并允许再次创建新任务
+  - Redis 锁存在时不会重复投递 Celery 任务
+- `npm run lint` 通过
+- `npm run build` 通过；仍存在 Monaco/Rollup 大 chunk 提示，不阻塞当前任务
+- `ruff check .` 通过
+- `pytest` 通过，当前 63 个测试
+- Playwright 验证执行中心可取消 pending 任务，取消后状态更新为 canceled，并刷新用例结果和 warning 日志
+
+## Day 23 验证结果
+
+- 前端测试报告页接入真实执行数据：
+  - 加载项目列表并按项目读取最近执行任务
+  - 支持按执行编号搜索报告
+  - 支持按执行状态筛选报告
+  - 报告页不再使用静态占位数据
+- 报告分析能力：
+  - 汇总报告数、用例通过率、失败用例数和平均耗时
+  - 按最近 7 天执行创建时间展示通过率趋势
+  - 展示 `pending / running / passed / failed / canceled` 状态分布
+  - 汇总失败和取消执行，形成待复核报告列表
+- 报告与执行中心打通：
+  - 最近报告列表支持跳转到执行中心
+  - 跳转时携带项目、套件、环境、执行编号和任务 ID
+  - 执行中心支持从 URL query 初始化选中的执行任务
+- 新增报告页响应式样式：
+  - 报告筛选栏
+  - 汇总指标区
+  - 趋势柱图
+  - 状态分布条
+- `npm run lint` 通过
+- `npm run build` 通过；仍存在 Monaco/Rollup 大 chunk 提示，不阻塞当前任务
+- `ruff check .` 通过
+- `pytest` 通过，当前 63 个测试
+- Playwright 验证测试报告页可展示真实执行数据，并可跳转回执行中心定位对应任务
+
+## Day 24 验证结果
+
+- 后端新增执行重试能力：
+  - `POST /api/v1/projects/{project_id}/runs/{run_id}/retry`
+  - 仅终态任务允许重试，`pending / running` 任务重试会返回 `400` 和业务码 `40013`
+  - 重试会复用原执行任务的套件和环境创建新的 pending 执行任务
+  - 重试创建的新任务会写入 `test run retried` 日志，并记录来源任务 ID、执行编号和来源状态
+  - 重试任务继续走 Celery 投递和 Redis 投递锁
+- 前端执行中心增强：
+  - 执行控制区新增“重试执行”按钮
+  - 执行任务表新增行内“重试”入口
+  - 仅 `passed / failed / canceled` 任务允许重试
+  - 重试成功后自动选中新执行任务并开始轮询
+- 前端测试报告页增强：
+  - 最近报告列表新增“重试”入口
+  - 失败与取消待复核列表新增“重试”入口
+  - 从报告页重试成功后会跳转到执行中心定位新任务
+- 新增后端测试：
+  - 取消后的执行任务可以重试为新的 pending 任务
+  - 重试任务会记录来源执行日志
+  - 活跃执行任务不允许重试
+- `npm run lint` 通过
+- `npm run build` 通过；仍存在 Monaco/Rollup 大 chunk 提示，不阻塞当前任务
+- `ruff check .` 通过
+- `pytest` 通过，当前 65 个测试
+- Playwright 验证报告页可从已取消报告发起重试，并跳转到执行中心定位新建重试任务
+
 ## 版本要求
 
 - 生产推荐 Python `3.12+`

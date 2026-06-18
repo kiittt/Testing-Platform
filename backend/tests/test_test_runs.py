@@ -218,6 +218,106 @@ def test_test_run_list_supports_filters_and_keyword(client: TestClient) -> None:
     assert keyword_response.json()["data"]["total"] == 2
 
 
+def test_create_test_run_rejects_duplicate_active_suite_run(client: TestClient) -> None:
+    project_id, suite_id, environment_id, _ = create_run_fixture(client)
+
+    first_response = client.post(
+        f"/api/v1/projects/{project_id}/runs",
+        json={"suite_id": suite_id, "environment_id": environment_id},
+    )
+    assert first_response.status_code == 201
+
+    duplicate_response = client.post(
+        f"/api/v1/projects/{project_id}/runs",
+        json={"suite_id": suite_id, "environment_id": environment_id},
+    )
+
+    assert duplicate_response.status_code == 409
+    assert duplicate_response.json() == {
+        "code": 40011,
+        "message": "test suite is already running",
+        "data": None,
+    }
+
+
+def test_cancel_pending_test_run_marks_cases_skipped(client: TestClient) -> None:
+    project_id, suite_id, environment_id, _ = create_run_fixture(client)
+    run_response = client.post(
+        f"/api/v1/projects/{project_id}/runs",
+        json={"suite_id": suite_id, "environment_id": environment_id},
+    )
+    assert run_response.status_code == 201
+    run_id = run_response.json()["data"]["id"]
+
+    cancel_response = client.patch(f"/api/v1/projects/{project_id}/runs/{run_id}/cancel")
+
+    assert cancel_response.status_code == 200
+    canceled = cancel_response.json()["data"]
+    assert canceled["status"] == "canceled"
+    assert {item["status"] for item in canceled["cases"]} == {"skipped"}
+
+    logs_response = client.get(f"/api/v1/projects/{project_id}/runs/{run_id}/logs")
+    assert logs_response.status_code == 200
+    assert "test run canceled" in [item["message"] for item in logs_response.json()["data"]]
+
+    new_run_response = client.post(
+        f"/api/v1/projects/{project_id}/runs",
+        json={"suite_id": suite_id, "environment_id": environment_id},
+    )
+    assert new_run_response.status_code == 201
+
+
+def test_retry_finished_test_run_creates_new_pending_run(client: TestClient) -> None:
+    project_id, suite_id, environment_id, _ = create_run_fixture(client)
+    run_response = client.post(
+        f"/api/v1/projects/{project_id}/runs",
+        json={"suite_id": suite_id, "environment_id": environment_id},
+    )
+    assert run_response.status_code == 201
+    source_run = run_response.json()["data"]
+
+    cancel_response = client.patch(f"/api/v1/projects/{project_id}/runs/{source_run['id']}/cancel")
+    assert cancel_response.status_code == 200
+
+    retry_response = client.post(f"/api/v1/projects/{project_id}/runs/{source_run['id']}/retry")
+
+    assert retry_response.status_code == 201
+    retry_run = retry_response.json()["data"]
+    assert retry_run["id"] != source_run["id"]
+    assert retry_run["run_no"] != source_run["run_no"]
+    assert retry_run["suite_id"] == suite_id
+    assert retry_run["environment_id"] == environment_id
+    assert retry_run["status"] == "pending"
+    assert {item["status"] for item in retry_run["cases"]} == {"pending"}
+
+    logs_response = client.get(f"/api/v1/projects/{project_id}/runs/{retry_run['id']}/logs")
+    assert logs_response.status_code == 200
+    logs = logs_response.json()["data"]
+    assert "test run retried" in [item["message"] for item in logs]
+    retry_log = next(item for item in logs if item["message"] == "test run retried")
+    assert retry_log["context"]["source_run_id"] == source_run["id"]
+    assert retry_log["context"]["source_run_no"] == source_run["run_no"]
+
+
+def test_retry_active_test_run_is_rejected(client: TestClient) -> None:
+    project_id, suite_id, environment_id, _ = create_run_fixture(client)
+    run_response = client.post(
+        f"/api/v1/projects/{project_id}/runs",
+        json={"suite_id": suite_id, "environment_id": environment_id},
+    )
+    assert run_response.status_code == 201
+    run_id = run_response.json()["data"]["id"]
+
+    retry_response = client.post(f"/api/v1/projects/{project_id}/runs/{run_id}/retry")
+
+    assert retry_response.status_code == 400
+    assert retry_response.json() == {
+        "code": 40013,
+        "message": "test run is still active",
+        "data": None,
+    }
+
+
 def test_test_run_log_creation_and_incremental_query(client: TestClient) -> None:
     project_id, suite_id, environment_id, _ = create_run_fixture(client)
     run_response = client.post(
@@ -262,6 +362,38 @@ def test_test_run_log_creation_and_incremental_query(client: TestClient) -> None
     assert incremental_response.status_code == 200
     incremental_logs = incremental_response.json()["data"]
     assert [item["message"] for item in incremental_logs] == ["assertion failed"]
+
+
+def test_test_run_log_incremental_query_keeps_same_timestamp_logs(client: TestClient) -> None:
+    project_id, suite_id, environment_id, _ = create_run_fixture(client)
+    run_response = client.post(
+        f"/api/v1/projects/{project_id}/runs",
+        json={"suite_id": suite_id, "environment_id": environment_id},
+    )
+    assert run_response.status_code == 201
+    run_id = run_response.json()["data"]["id"]
+
+    first_response = client.post(
+        f"/api/v1/projects/{project_id}/runs/{run_id}/logs",
+        json={"level": "info", "message": "worker accepted"},
+    )
+    assert first_response.status_code == 201
+
+    second_response = client.post(
+        f"/api/v1/projects/{project_id}/runs/{run_id}/logs",
+        json={"level": "info", "message": "worker started"},
+    )
+    assert second_response.status_code == 201
+
+    first_log = first_response.json()["data"]
+    incremental_response = client.get(
+        f"/api/v1/projects/{project_id}/runs/{run_id}/logs",
+        params={"after_created_at": first_log["created_at"]},
+    )
+
+    assert incremental_response.status_code == 200
+    incremental_logs = incremental_response.json()["data"]
+    assert "worker started" in [item["message"] for item in incremental_logs]
 
 
 def test_create_test_run_rejects_empty_suite(client: TestClient) -> None:

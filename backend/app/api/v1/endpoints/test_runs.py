@@ -1,3 +1,4 @@
+from datetime import datetime
 from typing import Annotated, Optional
 from uuid import UUID
 
@@ -22,6 +23,7 @@ from app.schemas.test_run import (
     TestRunStepRead,
 )
 from app.services.test_run import (
+    cancel_test_run,
     create_test_run,
     create_test_run_log,
     get_test_run,
@@ -29,6 +31,7 @@ from app.services.test_run import (
     list_test_run_logs,
     list_test_run_steps,
     list_test_runs,
+    retry_test_run,
 )
 from app.workers.run_tasks import enqueue_test_run
 
@@ -81,6 +84,33 @@ async def create_test_run_api(
     return success(TestRunDetailRead.model_validate(run))
 
 
+@router.patch("/{run_id}/cancel", response_model=ApiResponse[TestRunDetailRead])
+async def cancel_test_run_api(
+    project_id: UUID,
+    run_id: UUID,
+    _: Annotated[AuthUser, Depends(get_current_user)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> ApiResponse[TestRunDetailRead]:
+    run = await cancel_test_run(db, project_id, run_id)
+    return success(TestRunDetailRead.model_validate(run))
+
+
+@router.post(
+    "/{run_id}/retry",
+    response_model=ApiResponse[TestRunDetailRead],
+    status_code=status.HTTP_201_CREATED,
+)
+async def retry_test_run_api(
+    project_id: UUID,
+    run_id: UUID,
+    current_user: Annotated[AuthUser, Depends(get_current_user)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> ApiResponse[TestRunDetailRead]:
+    run = await retry_test_run(db, project_id, run_id, current_user)
+    enqueue_test_run(run.id)
+    return success(TestRunDetailRead.model_validate(run))
+
+
 @router.get("/{run_id}", response_model=ApiResponse[TestRunDetailRead])
 async def get_test_run_api(
     project_id: UUID,
@@ -126,6 +156,7 @@ async def list_test_run_logs_api(
     db: Annotated[AsyncSession, Depends(get_db)],
     level: Optional[RunLogLevel] = None,
     after_id: Optional[UUID] = None,
+    after_created_at: Optional[datetime] = None,
     limit: Annotated[int, Query(ge=1, le=500)] = 100,
 ) -> ApiResponse[list[TestRunLogRead]]:
     logs = await list_test_run_logs(
@@ -134,6 +165,7 @@ async def list_test_run_logs_api(
         run_id,
         level=level,
         after_id=after_id,
+        after_created_at=after_created_at,
         limit=limit,
     )
     return success([TestRunLogRead.model_validate(item) for item in logs])

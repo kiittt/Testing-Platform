@@ -30,6 +30,13 @@ import type {
   TestCasePayload,
   TestCaseStep,
   TestCaseStepPayload,
+  TestRun,
+  TestRunCase,
+  TestRunCreatePayload,
+  TestRunDetail,
+  TestRunListParams,
+  TestRunLog,
+  TestRunStep,
   TestSuite,
   TestSuiteCase,
   TestSuiteCasePayload,
@@ -320,6 +327,61 @@ export function updateTestSuiteCaseApi(
 export function deleteTestSuiteCaseApi(projectId: string, suiteId: string, suiteCaseId: string) {
   return request.delete<ApiResponse<null>>(
     `/projects/${projectId}/suites/${suiteId}/cases/${suiteCaseId}`,
+  )
+}
+
+export function listTestRunsApi(projectId: string, params: TestRunListParams) {
+  return request.get<ApiResponse<PageResult<TestRun>>>(`/projects/${projectId}/runs`, {
+    params: {
+      page: params.page,
+      page_size: params.page_size,
+      ...(params.suite_id ? { suite_id: params.suite_id } : {}),
+      ...(params.environment_id ? { environment_id: params.environment_id } : {}),
+      ...(params.status ? { status: params.status } : {}),
+      ...(params.trigger_type ? { trigger_type: params.trigger_type } : {}),
+      ...(params.keyword ? { keyword: params.keyword } : {}),
+    },
+  })
+}
+
+export function createTestRunApi(projectId: string, payload: TestRunCreatePayload) {
+  return request.post<ApiResponse<TestRunDetail>>(`/projects/${projectId}/runs`, payload)
+}
+
+export function getTestRunApi(projectId: string, runId: string) {
+  return request.get<ApiResponse<TestRunDetail>>(`/projects/${projectId}/runs/${runId}`)
+}
+
+export function cancelTestRunApi(projectId: string, runId: string) {
+  return request.patch<ApiResponse<TestRunDetail>>(`/projects/${projectId}/runs/${runId}/cancel`)
+}
+
+export function retryTestRunApi(projectId: string, runId: string) {
+  return request.post<ApiResponse<TestRunDetail>>(`/projects/${projectId}/runs/${runId}/retry`)
+}
+
+export function listTestRunCasesApi(projectId: string, runId: string) {
+  return request.get<ApiResponse<TestRunCase[]>>(`/projects/${projectId}/runs/${runId}/cases`)
+}
+
+export function listTestRunLogsApi(
+  projectId: string,
+  runId: string,
+  afterId?: string,
+  afterCreatedAt?: string,
+) {
+  return request.get<ApiResponse<TestRunLog[]>>(`/projects/${projectId}/runs/${runId}/logs`, {
+    params: {
+      limit: 200,
+      ...(afterId ? { after_id: afterId } : {}),
+      ...(afterCreatedAt ? { after_created_at: afterCreatedAt } : {}),
+    },
+  })
+}
+
+export function listTestRunStepsApi(projectId: string, runId: string, runCaseId: string) {
+  return request.get<ApiResponse<TestRunStep[]>>(
+    `/projects/${projectId}/runs/${runId}/cases/${runCaseId}/steps`,
   )
 }
 

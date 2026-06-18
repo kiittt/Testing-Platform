@@ -22,6 +22,7 @@ from app.services.project import get_project
 from app.services.test_suite import get_test_suite
 from app.test_engine.api_runner import execute_api_step, normalize_variable_value
 
+ACTIVE_RUN_STATUSES = {"pending", "running"}
 TERMINAL_RUN_STATUSES = {"passed", "failed", "canceled"}
 
 
@@ -172,6 +173,24 @@ async def list_enabled_suite_cases(
     return [suite_case for suite_case in suite_cases if suite_case.case is not None]
 
 
+async def get_active_test_run(
+    db: AsyncSession,
+    project_id: UUID,
+    suite_id: UUID,
+    environment_id: UUID,
+) -> Optional[TestRun]:
+    return await db.scalar(
+        select(TestRun)
+        .where(
+            TestRun.project_id == project_id,
+            TestRun.suite_id == suite_id,
+            TestRun.environment_id == environment_id,
+            TestRun.status.in_(ACTIVE_RUN_STATUSES),
+        )
+        .order_by(TestRun.created_at.desc()),
+    )
+
+
 async def create_test_run(
     db: AsyncSession,
     project_id: UUID,
@@ -179,6 +198,10 @@ async def create_test_run(
     current_user: AuthUser,
 ) -> TestRun:
     await ensure_run_relations(db, project_id, payload.suite_id, payload.environment_id)
+    active_run = await get_active_test_run(db, project_id, payload.suite_id, payload.environment_id)
+    if active_run is not None:
+        raise AppException("test suite is already running", code=40011, status_code=409)
+
     suite_cases = await list_enabled_suite_cases(db, payload.suite_id)
     if not suite_cases:
         raise AppException("test suite has no enabled cases", code=40010, status_code=400)
@@ -276,6 +299,7 @@ async def list_test_run_logs(
     *,
     level: Optional[RunLogLevel] = None,
     after_id: Optional[UUID] = None,
+    after_created_at: Optional[datetime] = None,
     limit: int = 100,
 ) -> list[TestRunLog]:
     await get_test_run(db, project_id, run_id)
@@ -283,7 +307,9 @@ async def list_test_run_logs(
 
     if level:
         query = query.where(TestRunLog.level == level.value)
-    if after_id:
+    if after_created_at:
+        query = query.where(TestRunLog.created_at >= after_created_at)
+    elif after_id:
         cursor = await db.get(TestRunLog, after_id)
         if cursor is not None and cursor.run_id == run_id:
             query = query.where(TestRunLog.created_at > cursor.created_at)
@@ -309,6 +335,89 @@ async def create_test_run_log(
     return log
 
 
+async def cancel_test_run(db: AsyncSession, project_id: UUID, run_id: UUID) -> TestRun:
+    run = await get_test_run(db, project_id, run_id)
+    if run.status == "canceled":
+        return run
+    if run.status in {"passed", "failed"}:
+        raise AppException("test run already finished", code=40012, status_code=400)
+
+    now = datetime.utcnow()
+    run.status = "canceled"
+    run.finished_at = now
+    run.duration_ms = calculate_duration_ms(run.started_at, now)
+    await db.execute(
+        update(TestRunCase)
+        .where(TestRunCase.run_id == run.id, TestRunCase.status.in_(ACTIVE_RUN_STATUSES))
+        .values(status="skipped", finished_at=now, error_message="test run canceled"),
+    )
+    passed_count = await db.scalar(
+        select(func.count()).select_from(TestRunCase).where(
+            TestRunCase.run_id == run.id,
+            TestRunCase.status == "passed",
+        ),
+    )
+    failed_count = await db.scalar(
+        select(func.count()).select_from(TestRunCase).where(
+            TestRunCase.run_id == run.id,
+            TestRunCase.status == "failed",
+        ),
+    )
+    skipped_count = await db.scalar(
+        select(func.count()).select_from(TestRunCase).where(
+            TestRunCase.run_id == run.id,
+            TestRunCase.status == "skipped",
+        ),
+    )
+    run.passed_count = int(passed_count or 0)
+    run.failed_count = int(failed_count or 0)
+    run.skipped_count = int(skipped_count or 0)
+    await append_test_run_log(
+        db,
+        run.id,
+        level="warning",
+        message="test run canceled",
+        context={},
+    )
+    await db.commit()
+    return await get_test_run(db, project_id, run.id)
+
+
+async def retry_test_run(
+    db: AsyncSession,
+    project_id: UUID,
+    run_id: UUID,
+    current_user: AuthUser,
+) -> TestRun:
+    source_run = await get_test_run(db, project_id, run_id)
+    if source_run.status in ACTIVE_RUN_STATUSES:
+        raise AppException("test run is still active", code=40013, status_code=400)
+
+    retry_run = await create_test_run(
+        db,
+        project_id,
+        TestRunCreate(
+            suite_id=source_run.suite_id,
+            environment_id=source_run.environment_id,
+            trigger_type=RunTriggerType.manual,
+        ),
+        current_user,
+    )
+    await append_test_run_log(
+        db,
+        retry_run.id,
+        level="info",
+        message="test run retried",
+        context={
+            "source_run_id": str(source_run.id),
+            "source_run_no": source_run.run_no,
+            "source_status": source_run.status,
+        },
+    )
+    await db.commit()
+    return await get_test_run(db, project_id, retry_run.id)
+
+
 async def append_test_run_log(
     db: AsyncSession,
     run_id: UUID,
@@ -326,6 +435,15 @@ async def append_test_run_log(
     db.add(log)
     await db.flush()
     return log
+
+
+async def is_test_run_canceled(db: AsyncSession, run_id: UUID) -> bool:
+    status = await db.scalar(
+        select(TestRun.status)
+        .execution_options(populate_existing=True)
+        .where(TestRun.id == run_id),
+    )
+    return status == "canceled"
 
 
 async def mark_test_run_running(db: AsyncSession, run_id: UUID) -> TestRun:
@@ -383,6 +501,9 @@ async def mark_test_run_passed(db: AsyncSession, run_id: UUID) -> TestRun:
 
 async def finish_test_run_from_cases(db: AsyncSession, run_id: UUID) -> TestRun:
     run = await get_test_run_by_id(db, run_id)
+    if run.status == "canceled":
+        return run
+
     now = datetime.utcnow()
     passed_count = await db.scalar(
         select(func.count()).select_from(TestRunCase).where(
@@ -432,6 +553,9 @@ async def mark_test_run_failed(
     error_message: str,
 ) -> TestRun:
     run = await get_test_run_by_id(db, run_id)
+    if run.status in TERMINAL_RUN_STATUSES:
+        return run
+
     now = datetime.utcnow()
     duration_ms = calculate_duration_ms(run.started_at, now)
 
@@ -543,6 +667,9 @@ async def execute_run_case(
     environment_variables: dict[str, str],
     client: httpx.AsyncClient,
 ) -> None:
+    if await is_test_run_canceled(db, run.id):
+        return
+
     started_at = datetime.utcnow()
     run_case.status = "running"
     run_case.started_at = run_case.started_at or started_at
@@ -573,6 +700,21 @@ async def execute_run_case(
         return
 
     for step in steps:
+        if await is_test_run_canceled(db, run.id):
+            finished_at = datetime.utcnow()
+            run_case.status = "skipped"
+            run_case.error_message = "test run canceled"
+            run_case.finished_at = finished_at
+            run_case.duration_ms = calculate_duration_ms(started_at, finished_at)
+            await append_test_run_log(
+                db,
+                run.id,
+                level="warning",
+                message="test case skipped",
+                context={"run_case_id": str(run_case.id), "reason": "test run canceled"},
+            )
+            return
+
         if step.step_type != "api":
             run_step = TestRunStep(
                 run_case_id=run_case.id,
@@ -652,6 +794,8 @@ async def execute_api_test_run(
     if client is None:
         async with httpx.AsyncClient() as owned_client:
             for run_case in run.cases:
+                if await is_test_run_canceled(db, run_id):
+                    return await get_test_run_by_id(db, run_id)
                 await execute_run_case(
                     db,
                     run,
@@ -663,6 +807,8 @@ async def execute_api_test_run(
                 await db.flush()
     else:
         for run_case in run.cases:
+            if await is_test_run_canceled(db, run_id):
+                return await get_test_run_by_id(db, run_id)
             await execute_run_case(
                 db,
                 run,
@@ -672,5 +818,8 @@ async def execute_api_test_run(
                 client=client,
             )
             await db.flush()
+
+    if await is_test_run_canceled(db, run_id):
+        return await get_test_run_by_id(db, run_id)
 
     return await finish_test_run_from_cases(db, run_id)

@@ -214,9 +214,17 @@ def test_mark_test_run_failed_writes_error_log(
     assert "test run failed" in logs
 
 
-def test_enqueue_test_run_returns_task_id_when_sender_succeeds() -> None:
+def test_enqueue_test_run_returns_task_id_when_sender_succeeds(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    class FakeRedis:
+        def set(self, *_: object, **__: object) -> bool:
+            return True
+
     class FakeResult:
         id = "task-123"
+
+    monkeypatch.setattr("app.workers.run_tasks.redis.Redis.from_url", lambda _: FakeRedis())
 
     task_id = enqueue_test_run(
         UUID("00000000-0000-0000-0000-000000000001"),
@@ -226,9 +234,34 @@ def test_enqueue_test_run_returns_task_id_when_sender_succeeds() -> None:
     assert task_id == "task-123"
 
 
-def test_enqueue_test_run_returns_none_when_broker_unavailable() -> None:
+def test_enqueue_test_run_skips_when_lock_exists(monkeypatch: pytest.MonkeyPatch) -> None:
+    class FakeRedis:
+        def set(self, *_: object, **__: object) -> bool:
+            return False
+
+    sent: list[str] = []
+    monkeypatch.setattr("app.workers.run_tasks.redis.Redis.from_url", lambda _: FakeRedis())
+
+    task_id = enqueue_test_run(
+        UUID("00000000-0000-0000-0000-000000000001"),
+        task_sender=lambda run_id: sent.append(run_id),  # type: ignore[arg-type]
+    )
+
+    assert task_id is None
+    assert sent == []
+
+
+def test_enqueue_test_run_returns_none_when_broker_unavailable(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    class FakeRedis:
+        def set(self, *_: object, **__: object) -> bool:
+            return True
+
     def raise_connection_error(_: str) -> object:
         raise ConnectionError("redis unavailable")
+
+    monkeypatch.setattr("app.workers.run_tasks.redis.Redis.from_url", lambda _: FakeRedis())
 
     task_id = enqueue_test_run(
         UUID("00000000-0000-0000-0000-000000000001"),

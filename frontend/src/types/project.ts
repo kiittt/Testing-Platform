@@ -224,6 +224,85 @@ export interface TestSuiteCaseUpdatePayload {
   enabled?: boolean
 }
 
+export type RunTriggerType = 'manual' | 'schedule' | 'ci'
+export type RunStatus = 'pending' | 'running' | 'passed' | 'failed' | 'canceled'
+export type RunCaseStatus = 'pending' | 'running' | 'passed' | 'failed' | 'skipped'
+export type RunStepStatus = 'passed' | 'failed' | 'skipped'
+export type RunLogLevel = 'info' | 'warning' | 'error'
+
+export interface TestRun {
+  id: string
+  run_no: string
+  project_id: string
+  suite_id: string
+  environment_id: string
+  trigger_type: RunTriggerType
+  status: RunStatus
+  total_count: number
+  passed_count: number
+  failed_count: number
+  skipped_count: number
+  duration_ms: number
+  started_at: string | null
+  finished_at: string | null
+  created_by: string | null
+  created_at: string
+}
+
+export interface TestRunCase {
+  id: string
+  run_id: string
+  case_id: string
+  case_name: string
+  status: RunCaseStatus
+  error_message: string | null
+  duration_ms: number
+  started_at: string | null
+  finished_at: string | null
+}
+
+export interface TestRunDetail extends TestRun {
+  cases: TestRunCase[]
+}
+
+export interface TestRunCreatePayload {
+  suite_id: string
+  environment_id: string
+  trigger_type: RunTriggerType
+}
+
+export interface TestRunListParams {
+  suite_id?: string
+  environment_id?: string
+  status?: RunStatus | ''
+  trigger_type?: RunTriggerType | ''
+  keyword?: string
+  page: number
+  page_size: number
+}
+
+export interface TestRunLog {
+  id: string
+  run_id: string
+  level: RunLogLevel
+  message: string
+  context: Record<string, unknown>
+  created_at: string
+}
+
+export interface TestRunStep {
+  id: string
+  run_case_id: string
+  step_id: string
+  step_name: string
+  status: RunStepStatus
+  request_snapshot: Record<string, unknown>
+  response_snapshot: Record<string, unknown>
+  error_message: string | null
+  duration_ms: number
+  created_at: string
+}
+
 export type MockMethod = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'
 export type MockEndpointStatus = 'active' | 'disabled'
 export type MockRuleMatchType = 'exact' | 'contains' | 'regex' | 'json_path'
