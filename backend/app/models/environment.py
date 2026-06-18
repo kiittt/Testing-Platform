@@ -42,6 +42,10 @@ class Environment(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         back_populates="environment",
         cascade="all, delete-orphan",
     )
+    runs: Mapped[list["TestRun"]] = relationship(
+        back_populates="environment",
+        cascade="all, delete-orphan",
+    )
 
 
 class EnvironmentVariable(UUIDPrimaryKeyMixin, TimestampMixin, Base):
@@ -73,3 +77,4 @@ class EnvironmentVariable(UUIDPrimaryKeyMixin, TimestampMixin, Base):
 
 from app.models.mock import MockEndpoint  # noqa: E402
 from app.models.project import Project  # noqa: E402
+from app.models.test_run import TestRun  # noqa: E402

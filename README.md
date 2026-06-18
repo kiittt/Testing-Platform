@@ -626,6 +626,114 @@ docker compose up -d postgres redis
 - 当前本机未安装 Docker/PostgreSQL，Day 16 页面联调使用临时 SQLite 文件库 `/tmp/automation_day16.db`；生产配置仍使用 `DATABASE_URL`
 - `monaco-editor` 使 Mock 页面构建产物明显变大，当前不阻塞 MVP；后续可按需做编辑器懒加载或 worker 精简
 
+## Day 17 验证结果
+
+- 后端新增执行中心数据模型：
+  - `test_run`
+  - `test_run_case`
+  - `test_run_log`
+- 新增 Alembic 迁移：
+  - `backend/alembic/versions/20260618_1700_0006_test_run_tables.py`
+- 后端新增执行任务接口：
+  - `GET /api/v1/projects/{project_id}/runs`
+  - `POST /api/v1/projects/{project_id}/runs`
+  - `GET /api/v1/projects/{project_id}/runs/{run_id}`
+  - `GET /api/v1/projects/{project_id}/runs/{run_id}/cases`
+  - `GET /api/v1/projects/{project_id}/runs/{run_id}/logs`
+  - `POST /api/v1/projects/{project_id}/runs/{run_id}/logs`
+- 支持能力：
+  - 创建执行任务并生成 `RUN-YYYYMMDD-0001` 格式执行编号
+  - 校验套件和环境必须属于当前项目
+  - 拒绝禁用环境和无启用用例的套件创建执行任务
+  - 创建执行任务时自动快照套件内启用用例到 `test_run_case`
+  - 创建执行任务时自动写入初始执行日志
+  - 执行任务列表支持套件、环境、状态、触发类型和关键字筛选
+  - 执行日志支持按等级筛选、按 `after_id` 增量查询和限制条数
+- 新增后端模块：
+  - `app/models/test_run.py`
+  - `app/schemas/test_run.py`
+  - `app/services/test_run.py`
+  - `app/api/v1/endpoints/test_runs.py`
+- 新增测试：
+  - 创建执行任务并生成待执行用例和初始日志
+  - 执行任务列表筛选和关键字搜索
+  - 执行日志新增、等级筛选和增量查询
+  - 空套件、跨项目环境、禁用环境的错误路径
+  - 未登录访问执行任务接口返回 `401`
+- `ruff check .` 通过
+- `pytest` 通过，当前 50 个测试
+- `alembic upgrade head --sql` 可生成 PostgreSQL 建表 SQL 到 `0006`
+- Day 17 仅完成执行中心后端基础落库能力；Celery Worker 和真实执行引擎按计划放在 Day 18+
+
+## Day 18 验证结果
+
+- 后端接入 Celery Worker：
+  - `app/workers/celery_app.py`
+  - `app/workers/run_tasks.py`
+- 新增配置：
+  - `CELERY_BROKER_URL`
+  - `CELERY_RESULT_BACKEND`
+  - 默认未配置时复用 `REDIS_URL`
+- 执行任务创建后会尝试投递 Celery 任务：
+  - Celery 任务名：`test_runs.execute`
+  - Worker 入口：`celery -A app.workers.celery_app worker -l info`
+  - 本地 Redis 不可用时接口不回滚已创建的 `test_run`
+- Worker 支持能力：
+  - 消费执行任务 ID
+  - 将 `test_run` 从 `pending` 更新为 `running`
+  - 将 `test_run_case` 从 `pending` 更新为 `running`
+  - 当前 Day 18 占位执行会把用例标记为 `passed`
+  - 成功完成后更新 `test_run` 为 `passed`
+  - 执行异常时更新 `test_run` 为 `failed` 并写入错误日志
+  - 写入执行开始、完成、失败日志
+- 新增测试：
+  - Worker 执行 pending 任务后状态变为 `passed`
+  - Worker session factory 可被测试注入
+  - 执行失败时写入错误日志并更新任务状态
+  - Celery 投递成功返回任务 ID
+  - Broker 不可用时投递返回 `None`
+- `ruff check .` 通过
+- `pytest` 通过，当前 55 个测试
+- `alembic upgrade head --sql` 可生成 PostgreSQL 建表 SQL 到 `0006`
+- `npm run build` 通过；仍存在 Monaco/Rollup 大 chunk 提示，不阻塞当前后端任务
+- Day 18 只完成异步任务框架和状态推进；真实 API 用例执行、变量替换、断言和请求/响应快照按计划放在 Day 19
+
+## Day 19 验证结果
+
+- 后端新增执行步骤结果模型：
+  - `test_run_step`
+- 新增 Alembic 迁移：
+  - `backend/alembic/versions/20260618_1900_0007_test_run_step_table.py`
+- 后端新增执行步骤查询接口：
+  - `GET /api/v1/projects/{project_id}/runs/{run_id}/cases/{run_case_id}/steps`
+- 后端新增 API 执行引擎：
+  - `app/test_engine/api_runner.py`
+- 支持能力：
+  - 环境 `base_url` 与步骤 `config.url` 拼接
+  - 环境变量和用例变量通过 `{{变量名}}` 递归替换到 headers、query、body 等配置
+  - 使用 `httpx.AsyncClient` 执行 API 请求
+  - 支持 `GET / POST / PUT / PATCH / DELETE` 等 HTTP 方法
+  - 支持状态码断言：`assertion.status_code`
+  - 支持简化 JSONPath 断言：`assertion.jsonpath`，例如 `$.code`、`$.data.items[0].name`
+  - 支持变量提取：`assertion.extract`
+  - 保存每一步的请求快照、响应快照、错误信息和耗时到 `test_run_step`
+  - 按步骤结果汇总 `test_run_case` 和 `test_run` 的通过、失败、跳过计数
+- Worker 行为调整：
+  - Day 18 的占位通过逻辑替换为真实 API 用例执行
+  - 无步骤用例会标记为 skipped
+  - 断言失败会标记当前用例 failed，并写入错误日志
+- 新增测试：
+  - 变量递归替换
+  - JSONPath 嵌套字段与数组下标解析
+  - API 用例真实执行成功并写入步骤快照
+  - 断言失败时执行任务落为 failed 并保存错误信息
+  - Worker 与执行服务在真实引擎下的状态流转
+- `ruff check .` 通过
+- `pytest` 通过，当前 59 个测试
+- `alembic upgrade head --sql` 可生成 PostgreSQL 建表 SQL 到 `0007`
+- `npm run build` 通过；仍存在 Monaco/Rollup 大 chunk 提示，不阻塞当前任务
+- Day 19 暂不实现高级 JSONPath 语法、复杂断言表达式、重试策略和 UI 自动化执行；这些可在后续执行中心稳定性阶段扩展
+
 ## 版本要求
 
 - 生产推荐 Python `3.12+`

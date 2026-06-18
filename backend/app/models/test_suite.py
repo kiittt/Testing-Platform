@@ -10,6 +10,7 @@ from app.db.base import Base, TimestampMixin, UUIDPrimaryKeyMixin
 if TYPE_CHECKING:
     from app.models.project import Project
     from app.models.test_case import TestCase
+    from app.models.test_run import TestRun
     from app.models.user import UserAccount
 
 
@@ -43,6 +44,10 @@ class TestSuite(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     project: Mapped["Project"] = relationship(back_populates="suites")
     owner: Mapped[Optional["UserAccount"]] = relationship()
     cases: Mapped[list["TestSuiteCase"]] = relationship(
+        back_populates="suite",
+        cascade="all, delete-orphan",
+    )
+    runs: Mapped[list["TestRun"]] = relationship(
         back_populates="suite",
         cascade="all, delete-orphan",
     )

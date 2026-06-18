@@ -47,6 +47,10 @@ class Project(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         back_populates="project",
         cascade="all, delete-orphan",
     )
+    runs: Mapped[list["TestRun"]] = relationship(
+        back_populates="project",
+        cascade="all, delete-orphan",
+    )
 
 
 class ProjectMember(UUIDPrimaryKeyMixin, TimestampMixin, Base):
@@ -106,5 +110,6 @@ class ProjectModule(UUIDPrimaryKeyMixin, TimestampMixin, Base):
 from app.models.environment import Environment  # noqa: E402
 from app.models.mock import MockEndpoint  # noqa: E402
 from app.models.test_case import TestCase  # noqa: E402
+from app.models.test_run import TestRun  # noqa: E402
 from app.models.test_suite import TestSuite  # noqa: E402
 from app.models.user import UserAccount  # noqa: E402
