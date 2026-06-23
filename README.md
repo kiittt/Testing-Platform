@@ -950,6 +950,31 @@ docker compose up -d postgres redis
 - `ruff check .` 通过
 - `pytest` 通过，当前 66 个测试
 
+## Day 28 验证结果
+
+- 完成系统测试与缺陷复核，测试报告见：
+  - `output/day28-test-report.md`
+- 后端验证：
+  - `ruff check .` 通过
+  - `pytest -q` 通过，当前 66 个测试
+  - `tests/test_mvp_flow.py` 主链路联调测试通过
+  - 鉴权、安全、执行 Worker、API Runner 相关测试通过
+- 前端验证：
+  - `npm run lint` 通过
+  - `npm run build` 通过；仍存在 Monaco/Rollup 大 chunk 提示，不阻塞 MVP
+- 数据库迁移验证：
+  - `alembic upgrade head --sql` 可生成 PostgreSQL 建表 SQL 到 `0007`
+- 本地服务冒烟：
+  - 后端健康检查 `GET /api/v1/health` 返回 `200`
+  - 登录接口 `POST /api/v1/auth/login` 返回 `200`
+  - OpenAPI `GET /api/v1/openapi.json` 返回 `200`
+  - 前端路由 `/dashboard` 返回 `200`
+- 修复清单：
+  - Day 28 未发现需要立即修复的 P0/P1 阻塞问题
+- 已知非阻塞问题：
+  - 当前本机 Chrome headless 在 Playwright CLI 启动时 `SIGBUS` 退出，浏览器截图验收未能在 Day 28 生成；已通过前端构建、服务冒烟和既有 Playwright 验收记录覆盖主要风险
+  - 本次迁移仅验证 SQL 生成，真实 PostgreSQL `alembic upgrade head` 待 Day 29 Docker Compose 部署环境验证
+
 ## 版本要求
 
 - 生产推荐 Python `3.12+`
