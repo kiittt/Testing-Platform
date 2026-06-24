@@ -1011,6 +1011,29 @@ docker compose up -d postgres redis
 - 当前限制：
   - 本机未安装 Docker，`docker compose config/build/up` 和真实 PostgreSQL 容器迁移待 Docker 环境验证
 
+## Day 30 验收结果
+
+- 新增发布交付物：
+  - `RELEASE_NOTES.md`
+  - `output/day30-acceptance-checklist.md`
+  - `output/day30-demo-script.md`
+  - `output/day30-demo-data.json`
+  - `output/day30-known-issues-and-roadmap.md`
+- MVP 验收主链路已覆盖：
+  - 登录
+  - 创建项目
+  - 创建环境
+  - 创建用例
+  - 创建套件
+  - 执行套件
+  - 查看日志
+  - 查看报告
+- 发布建议版本：
+  - `v0.1.0-mvp`
+- 当前未直接打 Git tag：
+  - Day 30 交付物需要先提交
+  - 提交后可执行 `git tag -a v0.1.0-mvp -m "Release v0.1.0 MVP"`
+
 ## 版本要求
 
 - 生产推荐 Python `3.12+`

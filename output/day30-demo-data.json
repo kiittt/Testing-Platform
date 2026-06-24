@@ -1,0 +1,88 @@
+{
+  "project": {
+    "name": "MVP 演示项目",
+    "code": "mvp-demo",
+    "description": "Day 30 验收演示项目",
+    "status": "active"
+  },
+  "module": {
+    "name": "认证模块",
+    "code": "auth",
+    "sort_order": 1
+  },
+  "environment": {
+    "name": "演示环境",
+    "code": "demo",
+    "base_url": "https://api.demo.test",
+    "description": "演示用 API 环境",
+    "status": "active"
+  },
+  "environment_variables": [
+    {
+      "key": "TOKEN",
+      "value": "demo-token",
+      "is_secret": true,
+      "description": "演示访问令牌"
+    }
+  ],
+  "test_case": {
+    "name": "登录并查询用户",
+    "case_type": "api",
+    "priority": "P0",
+    "status": "active",
+    "tags": ["smoke", "mvp"],
+    "description": "验证登录和用户信息查询主链路"
+  },
+  "steps": [
+    {
+      "step_order": 1,
+      "step_type": "api",
+      "name": "登录",
+      "config": {
+        "method": "POST",
+        "url": "/login",
+        "headers": {
+          "Authorization": "Bearer {{TOKEN}}"
+        },
+        "body": {
+          "username": "admin"
+        }
+      },
+      "assertion": {
+        "status_code": 200,
+        "jsonpath": {
+          "$.code": 0
+        },
+        "extract": {
+          "access_token": "$.data.access_token"
+        }
+      }
+    },
+    {
+      "step_order": 2,
+      "step_type": "api",
+      "name": "查询用户",
+      "config": {
+        "method": "GET",
+        "url": "/profile",
+        "headers": {
+          "Authorization": "Bearer {{access_token}}"
+        }
+      },
+      "assertion": {
+        "status_code": 200,
+        "jsonpath": {
+          "$.data.username": "admin"
+        }
+      }
+    }
+  ],
+  "suite": {
+    "name": "MVP 冒烟套件",
+    "suite_type": "smoke",
+    "priority": "P0",
+    "schedule_enabled": false,
+    "cron_expr": null,
+    "status": "active"
+  }
+}
