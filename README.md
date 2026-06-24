@@ -975,6 +975,42 @@ docker compose up -d postgres redis
   - 当前本机 Chrome headless 在 Playwright CLI 启动时 `SIGBUS` 退出，浏览器截图验收未能在 Day 28 生成；已通过前端构建、服务冒烟和既有 Playwright 验收记录覆盖主要风险
   - 本次迁移仅验证 SQL 生成，真实 PostgreSQL `alembic upgrade head` 待 Day 29 Docker Compose 部署环境验证
 
+## Day 29 验证结果
+
+- 新增部署文件：
+  - `backend/Dockerfile`
+  - `backend/docker-entrypoint.sh`
+  - `frontend/Dockerfile`
+  - `frontend/nginx.conf`
+  - `DEPLOYMENT.md`
+- 完善 `docker-compose.yml`：
+  - 新增 `backend` FastAPI 服务
+  - 新增 `worker` Celery Worker 服务
+  - 新增 `frontend` Nginx 静态资源服务
+  - 保留并串联 `postgres` 与 `redis`
+  - 后端启动前默认执行 `alembic upgrade head`
+  - Worker 依赖后端健康检查后启动，避免重复执行迁移
+- 完善部署环境变量：
+  - Compose 内默认使用 `postgres` 和 `redis` 服务名作为连接主机
+  - 前端生产默认使用同源 `/api/v1`
+  - CORS 增加 `8080` 前端访问地址
+- 新增部署文档 `DEPLOYMENT.md`：
+  - 启动说明
+  - 环境变量说明
+  - 数据库迁移说明
+  - Worker 说明
+  - 常用运维命令
+- Day 29 部署验证报告见：
+  - `output/day29-deployment-report.md`
+- 验证结果：
+  - `docker-compose.yml` YAML 语法校验通过
+  - `npm run lint` 通过
+  - `npm run build` 通过；仍存在 Monaco/Rollup 大 chunk 提示，不阻塞部署
+  - `ruff check .` 通过
+  - `pytest -q` 通过，当前 66 个测试
+- 当前限制：
+  - 本机未安装 Docker，`docker compose config/build/up` 和真实 PostgreSQL 容器迁移待 Docker 环境验证
+
 ## 版本要求
 
 - 生产推荐 Python `3.12+`
